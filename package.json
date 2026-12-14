@@ -1,0 +1,36 @@
+{
+  "name": "planning-poker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Serverless, peer-to-peer planning poker built on Trystero.",
+  "homepage": "https://github.com/rubenoost/serverless-planning-poker#readme",
+  "bugs": {
+    "url": "https://github.com/rubenoost/serverless-planning-poker/issues"
+  },
+  "license": "MIT",
+  "author": "Ruben Oost",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rubenoost/serverless-planning-poker.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "preview": "vp preview",
+    "check": "vp check",
+    "deploy": "./deploy.sh"
+  },
+  "dependencies": {
+    "blobatar": "2.7.0",
+    "trystero": "0.27.0"
+  },
+  "devDependencies": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "vite-plus": "1.10.0",
+    "wrangler": "^4.171.1"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000"
+  }
+}
