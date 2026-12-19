@@ -1,5 +1,8 @@
 import { joinRoom } from "trystero";
-import { blobatarUri } from "blobatar/uri";
+import { gaze } from "blobatar/gaze";
+import { _parts, serializeVars } from "blobatar/internal";
+import "blobatar/motion.css";
+import "blobatar/gaze.css";
 
 (() => {
   "use strict";
@@ -218,6 +221,20 @@ import { blobatarUri } from "blobatar/uri";
     "🤔": fxThink,
     "😱": fxShock,
     "☕": fxCoffee,
+    "🌊": fxWave,
+    "🫨": fxQuake,
+  };
+  const REACTION_LABELS = {
+    "👍": "thumbs up",
+    "👏": "applause",
+    "🎉": "party",
+    "🔥": "fire",
+    "😂": "laugh",
+    "🤔": "thinking",
+    "😱": "shock",
+    "☕": "coffee",
+    "🌊": "giant wave",
+    "🫨": "earthquake",
   };
   const REACTIONS = Object.keys(REACTION_FX);
   let activeReaction = storage.get("pp:reaction");
@@ -310,23 +327,115 @@ import { blobatarUri } from "blobatar/uri";
   };
 
   const avatarCache = new Map();
+  const avatarGazes = new Set();
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  let pointerPos = null;
+  let pointerWatchAttached = false;
 
   // Blobatars are derived from the stable Trystero userId, not the display
   // name. Two people called "Alex" therefore get different faces, and a rename
   // does not shuffle anyone's avatar. `normalize: false` matters: userIds are
   // case-sensitive Base62, and lowercasing them would collapse distinct users.
-  const avatarFor = (id) => {
-    let uri = avatarCache.get(id);
-    if (uri === undefined) {
+  // They render as inline SVG so the eyes can follow the pointer.
+  const avatarPartsFor = (id) => {
+    let parts = avatarCache.get(id);
+    if (parts === undefined) {
       try {
-        uri = blobatarUri(id, { background: "circle", normalize: false });
+        parts = _parts(id, { background: "circle", normalize: false, animate: "hover" });
       } catch {
-        uri = "";
+        parts = null;
       }
-      avatarCache.set(id, uri);
+      avatarCache.set(id, parts);
     }
-    return uri;
+    return parts;
   };
+
+  function makeAvatarSvg(id) {
+    const parts = avatarPartsFor(id);
+    if (!parts) return null;
+
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "avatar-svg");
+    svg.setAttribute("viewBox", "0 0 100 100");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("style", serializeVars(parts.vars));
+
+    if (parts.bg) {
+      const bg = document.createElementNS(SVG_NS, "path");
+      bg.setAttribute("d", parts.bg.d);
+      bg.setAttribute("fill", parts.bg.fill);
+      svg.appendChild(bg);
+    }
+
+    const root = document.createElementNS(SVG_NS, "g");
+    root.setAttribute("class", parts.cls);
+    root.innerHTML = parts.inner;
+    svg.appendChild(root);
+
+    return svg;
+  }
+
+  // The gaze driver starts without a pointer target, so nothing looks at a
+  // corner before the mouse has moved. It is armed on the first pointer event
+  // and remembers the last position for avatars that mount later.
+  function watchPointerForAvatars() {
+    if (pointerWatchAttached) return;
+    pointerWatchAttached = true;
+
+    window.addEventListener(
+      "pointermove",
+      (event) => {
+        pointerPos = { x: event.clientX, y: event.clientY };
+        for (const entry of avatarGazes) {
+          if (entry.tracking) continue;
+          entry.tracking = true;
+          entry.handle.lookAt("pointer");
+        }
+      },
+      { passive: true },
+    );
+
+    window.addEventListener(
+      "pointerleave",
+      () => {
+        pointerPos = null;
+        for (const entry of avatarGazes) {
+          entry.tracking = false;
+          entry.handle.lookAt("rest");
+        }
+      },
+      { passive: true },
+    );
+  }
+
+  function setAvatar(container, id) {
+    if (!container || container._avatarId === id) return;
+
+    clearAvatar(container);
+    container._avatarId = id;
+
+    const svg = makeAvatarSvg(id);
+    if (!svg) return;
+
+    container.replaceChildren(svg);
+    watchPointerForAvatars();
+
+    const entry = { handle: gaze(svg), tracking: false };
+    avatarGazes.add(entry);
+    container._avatarGaze = entry;
+    if (pointerPos) entry.handle.lookAt(pointerPos);
+  }
+
+  function clearAvatar(container) {
+    if (!container) return;
+    if (container._avatarGaze) {
+      avatarGazes.delete(container._avatarGaze);
+      container._avatarGaze.handle.stop();
+      container._avatarGaze = null;
+    }
+    container._avatarId = null;
+    container.replaceChildren();
+  }
 
   const isSeated = () => Boolean(state?.players?.[myId]) && !kicked;
   const canAct = () => isLive && joinReady && isSeated();
@@ -431,7 +540,7 @@ import { blobatarUri } from "blobatar/uri";
     seat.type = "button";
     seat.className = "seat";
     seat.innerHTML = `
-      <span class="avatar" aria-hidden="true"><img class="avatar-img" alt=""></span>
+      <span class="avatar" aria-hidden="true"></span>
       <span class="seat-name"></span>
       <span class="seat-meta"></span>
       <span class="you-tag" aria-hidden="true">you</span>
@@ -464,13 +573,7 @@ import { blobatarUri } from "blobatar/uri";
     seat.classList.toggle("is-revealed", state.revealed);
     seat.classList.toggle("is-active", popoverId === id);
 
-    const avatar = $(".avatar-img", seat);
-    const avatarSrc = avatarFor(id);
-    if (avatarSrc) {
-      if (avatar.getAttribute("src") !== avatarSrc) avatar.setAttribute("src", avatarSrc);
-    } else {
-      avatar.removeAttribute("src");
-    }
+    setAvatar($(".avatar", seat), id);
 
     const name = $(".seat-name", seat);
     if (name.textContent !== player.name) name.textContent = player.name;
@@ -558,14 +661,17 @@ import { blobatarUri } from "blobatar/uri";
     }
 
     for (const [id, node] of existing) {
-      if (!state.players[id]) node.remove();
+      if (!state.players[id]) {
+        clearAvatar($(".avatar", node));
+        node.remove();
+      }
     }
 
     for (const id of ids) {
       let seat = existing.get(id);
       if (!seat) seat = makeSeat();
-      updateSeat(seat, id, pulse);
       el.seats.appendChild(seat);
+      updateSeat(seat, id, pulse);
     }
 
     let ghost = el.seats.querySelector(".ghost-seat");
@@ -849,12 +955,13 @@ import { blobatarUri } from "blobatar/uri";
   function buildReactions() {
     for (const emoji of REACTIONS) {
       const button = document.createElement("button");
+      const label = REACTION_LABELS[emoji] || "reaction";
       button.type = "button";
       button.className = "reaction";
       button.dataset.emoji = emoji;
       button.textContent = emoji;
-      button.title = `Send ${emoji} · hold to repeat`;
-      button.setAttribute("aria-label", `Send reaction ${emoji}. Hold to repeat.`);
+      button.title = `Send ${label} ${emoji} · hold to repeat`;
+      button.setAttribute("aria-label", `Send ${label} reaction ${emoji}. Hold to repeat.`);
       el.reactions.appendChild(button);
     }
 
@@ -1864,6 +1971,9 @@ import { blobatarUri } from "blobatar/uri";
   const liveFx = [];
   const MAX_FX = 200;
   const CONFETTI_COLORS = ["#e4573d", "#e9b949", "#4a9b83", "#f0b7a6", "#fffdf7", "#7b8fd0"];
+  const DEBRIS_COLORS = ["#a8956d", "#c6b38a", "#8a785a", "#dccdaa", "#7d6b50"];
+  let quakeTimer = null;
+  let waveArtId = 0;
 
   function appendFx(node) {
     el.fxLayer.appendChild(node);
@@ -1883,7 +1993,10 @@ import { blobatarUri } from "blobatar/uri";
 
   function trackCssFx(node, timeout = 6000) {
     const remove = appendFx(node);
-    node.addEventListener("animationend", remove, { once: true });
+    // Animations on descendants bubble up here; only the node's own one counts.
+    node.addEventListener("animationend", (event) => {
+      if (event.target === node) remove();
+    });
     setTimeout(remove, timeout);
   }
 
@@ -2073,6 +2186,112 @@ import { blobatarUri } from "blobatar/uri";
     }
   }
 
+  function shakeScreen(duration = 1150) {
+    const body = document.body;
+    body.classList.remove("is-quaking");
+    forceReflow(body);
+    body.classList.add("is-quaking");
+
+    clearTimeout(quakeTimer);
+    quakeTimer = setTimeout(() => body.classList.remove("is-quaking"), duration);
+  }
+
+  function fxQuake(at) {
+    spawnFx("fx-particle fx-quake", at.x, at.y - 20, "🫨");
+    shakeScreen();
+
+    // Dust kicked up along the ground.
+    for (let i = 0; i < 10; i++) {
+      const puff = spawnFx(
+        "fx-dust-puff",
+        rand(40, Math.max(41, window.innerWidth - 40)),
+        window.innerHeight - rand(10, 110),
+      );
+      const size = rand(70, 150);
+      puff.style.width = `${size}px`;
+      puff.style.height = `${size}px`;
+      setFxVars(puff, {
+        dx: `${rand(-70, 70)}px`,
+        dur: `${rand(1200, 1800)}ms`,
+        delay: `${rand(0, 260)}ms`,
+      });
+    }
+
+    // Bits shaken loose from above.
+    for (let i = 0; i < 26; i++) {
+      const rock = document.createElement("i");
+      const size = rand(5, 12);
+      rock.className = "fx-debris";
+      rock.style.left = `${rand(2, Math.max(3, window.innerWidth - 2))}px`;
+      rock.style.top = `${rand(-70, -10)}px`;
+      rock.style.width = `${size}px`;
+      rock.style.height = `${rand(size * 0.7, size * 1.3)}px`;
+      rock.style.background = DEBRIS_COLORS[i % DEBRIS_COLORS.length];
+      if (i % 3 === 0) rock.style.borderRadius = "50%";
+      setFxVars(rock, {
+        dx: `${rand(-90, 90)}px`,
+        rot: `${rand(-540, 540)}deg`,
+        dur: `${rand(1100, 1900)}ms`,
+        delay: `${rand(0, 260)}ms`,
+      });
+      trackCssFx(rock, 4000);
+    }
+  }
+
+  function fxWave() {
+    const id = ++waveArtId;
+    const node = document.createElement("div");
+    node.className = "fx-wave";
+    node.innerHTML = `
+      <svg class="fx-wave-art" viewBox="0 0 1600 900" preserveAspectRatio="xMaxYMax meet" aria-hidden="true">
+        <defs>
+          <linearGradient id="fx-wave-body-${id}" gradientUnits="userSpaceOnUse" x1="0" y1="170" x2="0" y2="900">
+            <stop offset="0" stop-color="#45c0b4" />
+            <stop offset="0.42" stop-color="#1d8c8f" />
+            <stop offset="1" stop-color="#0b4a5c" />
+          </linearGradient>
+          <linearGradient id="fx-wave-swell-${id}" gradientUnits="userSpaceOnUse" x1="0" y1="140" x2="0" y2="900">
+            <stop offset="0" stop-color="#a5e6da" />
+            <stop offset="1" stop-color="#3fa7a4" />
+          </linearGradient>
+        </defs>
+        <g class="fx-wave-swell">
+          <path fill="url(#fx-wave-swell-${id})" d="M -80 990 C -80 975 -106 918 -80 901 C -55 884 24 894 74 886 C 125 879 174 869 221 857 C 268 844 314 829 358 812 C 402 795 445 775 485 753 C 525 731 564 706 600 679 C 636 653 674 619 703 593 C 731 566 749 545 773 521 C 796 498 820 475 845 453 C 869 431 894 409 920 390 C 945 370 971 351 997 335 C 1024 319 1050 304 1078 293 C 1106 281 1141 271 1164 265 C 1187 259 1199 258 1216 256 C 1233 254 1249 253 1266 252 C 1282 251 1299 252 1315 253 C 1330 254 1346 256 1361 259 C 1376 262 1391 266 1405 272 C 1419 277 1435 285 1446 292 C 1457 299 1469 304 1471 314 C 1474 324 1467 340 1463 352 C 1459 363 1448 375 1446 384 C 1444 392 1451 395 1452 401 C 1454 407 1462 421 1456 420 C 1449 420 1424 394 1413 398 C 1401 402 1396 428 1389 442 C 1383 456 1377 470 1374 482 C 1372 494 1373 506 1375 514 C 1377 523 1383 529 1387 533 C 1391 537 1396 537 1399 538 C 1402 540 1403 540 1403 544 C 1403 548 1401 555 1398 562 C 1396 569 1392 577 1389 586 C 1385 595 1380 604 1378 616 C 1376 627 1371 638 1375 654 C 1379 670 1390 692 1401 714 C 1412 735 1434 771 1441 782 L 1560 990 L -80 990 Z"><animate attributeName="d" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="M -80 990 C -80 975 -106 918 -80 901 C -55 884 24 894 74 886 C 125 879 174 869 221 857 C 268 844 314 829 358 812 C 402 795 445 775 485 753 C 525 731 564 706 600 679 C 636 653 674 619 703 593 C 731 566 749 545 773 521 C 796 498 820 475 845 453 C 869 431 894 409 920 390 C 945 370 971 351 997 335 C 1024 319 1050 304 1078 293 C 1106 281 1141 271 1164 265 C 1187 259 1199 258 1216 256 C 1233 254 1249 253 1266 252 C 1282 251 1299 252 1315 253 C 1330 254 1346 256 1361 259 C 1376 262 1391 266 1405 272 C 1419 277 1435 285 1446 292 C 1457 299 1469 304 1471 314 C 1474 324 1467 340 1463 352 C 1459 363 1448 375 1446 384 C 1444 392 1451 395 1452 401 C 1454 407 1462 421 1456 420 C 1449 420 1424 394 1413 398 C 1401 402 1396 428 1389 442 C 1383 456 1377 470 1374 482 C 1372 494 1373 506 1375 514 C 1377 523 1383 529 1387 533 C 1391 537 1396 537 1399 538 C 1402 540 1403 540 1403 544 C 1403 548 1401 555 1398 562 C 1396 569 1392 577 1389 586 C 1385 595 1380 604 1378 616 C 1376 627 1371 638 1375 654 C 1379 670 1390 692 1401 714 C 1412 735 1434 771 1441 782 L 1560 990 L -80 990 Z;M -80 990 C -80 974 -105 911 -81 891 C -57 871 17 881 65 870 C 112 860 159 845 205 828 C 251 811 295 790 338 766 C 381 743 423 716 463 687 C 503 658 542 626 578 592 C 615 558 653 515 681 484 C 710 453 727 430 749 404 C 771 379 793 354 816 330 C 838 307 861 284 884 263 C 908 243 932 223 957 207 C 982 190 1008 175 1036 163 C 1064 151 1096 141 1124 135 C 1151 129 1177 127 1204 126 C 1230 125 1256 127 1281 131 C 1306 135 1330 141 1353 149 C 1376 157 1398 168 1419 180 C 1439 192 1458 207 1475 222 C 1492 238 1507 258 1519 275 C 1530 292 1543 308 1545 324 C 1546 340 1536 358 1529 372 C 1522 386 1509 398 1505 410 C 1500 421 1505 430 1504 439 C 1503 449 1511 482 1498 468 C 1485 454 1449 372 1426 356 C 1404 341 1381 367 1364 375 C 1346 383 1332 395 1322 406 C 1312 417 1307 430 1303 441 C 1299 452 1299 463 1298 471 C 1298 480 1299 486 1300 493 C 1300 499 1300 503 1299 509 C 1298 515 1297 520 1294 528 C 1292 535 1289 543 1287 552 C 1285 562 1280 571 1281 585 C 1282 599 1283 615 1293 635 C 1303 654 1321 677 1340 700 C 1359 724 1396 762 1407 774 L 1560 990 L -80 990 Z;M -80 990 C -80 975 -106 919 -81 901 C -56 883 21 892 70 883 C 118 873 167 861 213 846 C 259 831 305 813 348 793 C 392 773 434 750 474 724 C 514 699 553 671 589 640 C 625 610 663 572 692 543 C 721 514 738 492 761 468 C 785 444 808 421 833 398 C 857 376 882 355 907 336 C 933 316 959 298 986 283 C 1014 267 1042 253 1072 241 C 1101 230 1135 221 1165 215 C 1194 209 1222 208 1250 208 C 1278 208 1306 211 1332 216 C 1359 221 1385 229 1409 240 C 1434 250 1457 263 1479 279 C 1500 294 1520 312 1537 333 C 1554 353 1571 380 1582 402 C 1593 423 1602 441 1602 460 C 1602 479 1590 497 1582 514 C 1574 532 1560 548 1555 564 C 1551 580 1555 595 1553 610 C 1552 625 1558 675 1546 655 C 1535 635 1507 519 1484 490 C 1461 462 1430 481 1408 483 C 1386 484 1366 492 1352 499 C 1338 507 1329 519 1324 527 C 1319 536 1320 546 1322 551 C 1323 556 1330 557 1332 559 C 1334 562 1336 563 1335 565 C 1335 567 1333 570 1330 574 C 1327 577 1323 581 1319 588 C 1315 594 1309 601 1308 612 C 1307 623 1306 638 1314 655 C 1322 672 1338 694 1355 716 C 1372 737 1405 773 1415 784 L 1560 990 L -80 990 Z" /></path>
+        </g>
+        <path class="fx-wave-shade" d="M 1413 398 C 1408 398 1396 397 1385 398 C 1374 399 1360 402 1348 406 C 1336 410 1325 416 1314 423 C 1304 430 1294 438 1286 448 C 1278 457 1271 468 1266 480 C 1260 493 1257 509 1254 524 C 1252 540 1252 557 1253 573 C 1255 590 1258 608 1263 624 C 1268 641 1274 657 1284 673 C 1295 688 1309 704 1325 717 C 1341 730 1360 742 1379 753 C 1399 763 1430 777 1441 782 C 1451 787 1448 791 1441 782 C 1433 773 1407 746 1393 728 C 1379 711 1365 693 1356 678 C 1348 662 1345 650 1343 637 C 1341 624 1342 612 1342 600 C 1342 589 1343 577 1344 566 C 1345 556 1347 545 1348 536 C 1349 528 1349 523 1349 517 C 1349 511 1349 507 1349 501 C 1350 495 1350 488 1352 480 C 1355 472 1358 463 1364 454 C 1370 445 1380 435 1388 426 C 1396 416 1408 403 1413 398 C 1417 393 1417 398 1413 398 Z"><animate attributeName="d" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="M 1413 398 C 1408 398 1396 397 1385 398 C 1374 399 1360 402 1348 406 C 1336 410 1325 416 1314 423 C 1304 430 1294 438 1286 448 C 1278 457 1271 468 1266 480 C 1260 493 1257 509 1254 524 C 1252 540 1252 557 1253 573 C 1255 590 1258 608 1263 624 C 1268 641 1274 657 1284 673 C 1295 688 1309 704 1325 717 C 1341 730 1360 742 1379 753 C 1399 763 1430 777 1441 782 C 1451 787 1448 791 1441 782 C 1433 773 1407 746 1393 728 C 1379 711 1365 693 1356 678 C 1348 662 1345 650 1343 637 C 1341 624 1342 612 1342 600 C 1342 589 1343 577 1344 566 C 1345 556 1347 545 1348 536 C 1349 528 1349 523 1349 517 C 1349 511 1349 507 1349 501 C 1350 495 1350 488 1352 480 C 1355 472 1358 463 1364 454 C 1370 445 1380 435 1388 426 C 1396 416 1408 403 1413 398 C 1417 393 1417 398 1413 398 Z;M 1426 356 C 1418 352 1395 337 1377 332 C 1358 327 1335 324 1315 326 C 1295 327 1274 334 1256 342 C 1237 351 1220 363 1205 378 C 1191 392 1178 411 1169 429 C 1160 447 1154 467 1151 486 C 1148 505 1148 525 1150 545 C 1152 564 1157 584 1165 602 C 1172 620 1182 637 1196 654 C 1209 670 1227 687 1248 701 C 1269 716 1296 729 1322 741 C 1349 753 1393 768 1407 774 C 1421 779 1419 784 1407 774 C 1395 764 1356 735 1334 716 C 1312 696 1291 677 1276 659 C 1262 642 1255 625 1249 611 C 1243 596 1243 584 1241 571 C 1240 558 1240 546 1241 534 C 1241 522 1242 511 1244 501 C 1246 490 1247 480 1251 469 C 1254 458 1258 447 1264 436 C 1269 426 1276 414 1285 404 C 1295 394 1305 384 1319 376 C 1333 369 1351 362 1369 359 C 1386 356 1417 357 1426 356 C 1436 356 1435 360 1426 356 Z;M 1484 490 C 1475 483 1449 456 1430 445 C 1411 433 1389 425 1368 421 C 1347 416 1326 416 1307 419 C 1288 422 1268 429 1252 439 C 1236 449 1221 465 1210 480 C 1200 495 1194 513 1189 530 C 1185 547 1184 564 1185 582 C 1186 599 1189 617 1195 633 C 1202 650 1210 666 1222 681 C 1235 696 1252 710 1271 723 C 1290 735 1314 747 1338 757 C 1362 767 1402 780 1415 784 C 1428 789 1426 793 1415 784 C 1404 775 1368 748 1349 731 C 1329 714 1310 696 1298 680 C 1286 665 1280 650 1276 638 C 1272 625 1273 615 1273 605 C 1273 595 1274 585 1276 577 C 1277 568 1279 560 1281 552 C 1283 544 1284 537 1287 530 C 1289 523 1291 516 1296 509 C 1301 502 1307 493 1318 487 C 1328 480 1342 473 1358 470 C 1374 467 1395 465 1416 469 C 1437 472 1473 487 1484 490 C 1495 494 1493 498 1484 490 Z" /></path>
+        <path fill="url(#fx-wave-body-${id})" d="M -80 990 L -80 915 C 240 905 520 800 720 610 C 860 470 1010 330 1170 300 C 1270 282 1360 290 1420 330 C 1452 352 1472 392 1470 440 C 1456 420 1420 408 1385 412 C 1335 418 1292 446 1275 495 C 1258 550 1265 630 1310 685 C 1370 745 1460 775 1560 815 C 1620 840 1670 900 1700 985 Z"><animate attributeName="d" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="M -80 990 L -80 915 C 240 905 520 800 720 610 C 860 470 1010 330 1170 300 C 1270 282 1360 290 1420 330 C 1452 352 1472 392 1470 440 C 1456 420 1420 408 1385 412 C 1335 418 1292 446 1275 495 C 1258 550 1265 630 1310 685 C 1370 745 1460 775 1560 815 C 1620 840 1670 900 1700 985 Z;M -80 990 L -80 905 C 220 890 500 730 700 500 C 840 340 960 200 1130 170 C 1280 142 1420 200 1480 300 C 1525 370 1530 440 1500 500 C 1490 430 1440 365 1370 345 C 1290 322 1205 370 1175 450 C 1148 520 1165 610 1225 665 C 1300 735 1440 765 1560 815 C 1620 840 1670 900 1700 985 Z;M -80 990 L -80 915 C 230 900 510 770 710 560 C 850 410 990 280 1170 250 C 1330 225 1480 290 1540 420 C 1575 500 1580 610 1548 700 C 1545 610 1500 500 1420 455 C 1340 410 1250 430 1215 500 C 1185 560 1195 640 1250 690 C 1320 750 1440 775 1560 815 C 1620 840 1670 900 1700 985 Z" /></path>
+        <path class="fx-wave-streak" pathLength="100" style="--w: 9; animation-delay: -0.2s" d="M 175 1013 C 208 1004 307 983 370 961 C 432 940 493 914 550 884 C 607 853 665 816 713 780 C 761 744 804 700 839 668 C 875 635 896 612 924 587 C 952 562 980 538 1008 517 C 1035 497 1062 479 1087 464 C 1113 450 1148 437 1161 431"><animate attributeName="d" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="M 175 1013 C 208 1004 307 983 370 961 C 432 940 493 914 550 884 C 607 853 665 816 713 780 C 761 744 804 700 839 668 C 875 635 896 612 924 587 C 952 562 980 538 1008 517 C 1035 497 1062 479 1087 464 C 1113 450 1148 437 1161 431;M 175 988 C 207 975 306 943 367 913 C 429 883 488 848 544 808 C 601 769 657 721 704 677 C 750 634 791 583 825 547 C 859 510 880 485 906 458 C 932 431 956 406 981 385 C 1005 364 1028 347 1051 333 C 1074 319 1107 307 1118 301;M 175 1004 C 208 994 307 967 369 941 C 431 916 491 885 547 851 C 604 816 661 773 709 733 C 756 694 798 647 832 613 C 866 579 887 557 914 532 C 941 507 968 484 994 464 C 1021 445 1047 428 1073 414 C 1099 400 1138 387 1151 382" /></path>
+        <path class="fx-wave-streak" pathLength="100" style="--w: 7; animation-delay: -0.9s" d="M 36 1133 C 66 1129 160 1118 220 1106 C 280 1093 339 1077 396 1058 C 453 1038 509 1016 562 989 C 616 963 668 933 717 900 C 766 867 819 822 856 790 C 894 759 914 734 940 710 C 965 686 986 666 1008 646 C 1030 627 1062 603 1073 594"><animate attributeName="d" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="M 36 1133 C 66 1129 160 1118 220 1106 C 280 1093 339 1077 396 1058 C 453 1038 509 1016 562 989 C 616 963 668 933 717 900 C 766 867 819 822 856 790 C 894 759 914 734 940 710 C 965 686 986 666 1008 646 C 1030 627 1062 603 1073 594;M 42 1119 C 73 1112 168 1095 229 1076 C 290 1057 349 1033 405 1006 C 462 979 517 947 569 913 C 621 878 671 840 718 799 C 765 758 817 704 852 668 C 887 631 906 606 930 579 C 953 553 973 531 993 511 C 1013 490 1041 466 1050 457;M 40 1130 C 71 1124 165 1111 225 1095 C 285 1079 344 1060 401 1036 C 458 1013 513 986 566 956 C 619 926 670 892 718 855 C 766 818 819 768 855 734 C 891 700 909 676 933 652 C 957 629 977 609 998 591 C 1018 572 1048 550 1058 541" /></path>
+        <path class="fx-wave-streak" pathLength="100" style="--w: 6; animation-delay: -0.5s" d="M 430 1157 C 456 1147 534 1119 584 1096 C 634 1072 682 1046 729 1017 C 776 988 823 954 864 922 C 905 890 945 849 973 823 C 1001 798 1022 777 1031 767"><animate attributeName="d" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="M 430 1157 C 456 1147 534 1119 584 1096 C 634 1072 682 1046 729 1017 C 776 988 823 954 864 922 C 905 890 945 849 973 823 C 1001 798 1022 777 1031 767;M 451 1101 C 476 1087 554 1047 603 1016 C 651 985 698 951 743 915 C 788 879 833 837 871 800 C 909 763 943 722 969 694 C 995 665 1017 640 1026 629;M 440 1134 C 466 1121 544 1088 593 1061 C 643 1034 691 1004 737 971 C 782 939 829 900 868 866 C 907 832 944 791 971 765 C 997 738 1016 718 1025 709" /></path>
+        <path class="fx-wave-streak fx-wave-streak-up" pathLength="100" style="--w: 8; animation-delay: -0.4s" d="M 1429 808 C 1418 802 1384 788 1363 775 C 1341 763 1320 751 1302 735 C 1284 718 1267 698 1256 679 C 1244 660 1238 640 1233 620 C 1227 601 1225 580 1225 561 C 1224 541 1226 522 1229 504 C 1233 486 1240 468 1248 454 C 1256 439 1273 422 1278 415"><animate attributeName="d" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="M 1429 808 C 1418 802 1384 788 1363 775 C 1341 763 1320 751 1302 735 C 1284 718 1267 698 1256 679 C 1244 660 1238 640 1233 620 C 1227 601 1225 580 1225 561 C 1224 541 1226 522 1229 504 C 1233 486 1240 468 1248 454 C 1256 439 1273 422 1278 415;M 1398 800 C 1383 794 1336 778 1307 765 C 1278 751 1248 736 1225 719 C 1202 702 1182 683 1167 663 C 1152 643 1142 621 1134 599 C 1126 577 1122 553 1121 530 C 1120 508 1121 484 1127 461 C 1133 439 1143 414 1157 393 C 1170 373 1200 347 1208 338;M 1406 811 C 1393 806 1350 793 1323 781 C 1297 769 1271 757 1249 742 C 1227 727 1208 709 1194 690 C 1180 672 1171 651 1165 631 C 1159 610 1156 588 1156 567 C 1157 546 1160 525 1168 505 C 1175 484 1187 461 1203 444 C 1219 426 1254 409 1264 402" /></path>
+        <path class="fx-wave-streak fx-wave-streak-up" pathLength="100" style="--w: 6; animation-delay: -0.8s" d="M 1351 828 C 1341 822 1308 805 1287 788 C 1265 771 1240 748 1224 727 C 1208 706 1199 684 1191 662 C 1183 640 1178 617 1175 595 C 1172 573 1172 551 1173 530 C 1175 508 1183 478 1185 467"><animate attributeName="d" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="M 1351 828 C 1341 822 1308 805 1287 788 C 1265 771 1240 748 1224 727 C 1208 706 1199 684 1191 662 C 1183 640 1178 617 1175 595 C 1172 573 1172 551 1173 530 C 1175 508 1183 478 1185 467;M 1304 820 C 1290 813 1245 794 1218 777 C 1191 760 1164 738 1144 717 C 1124 695 1110 672 1098 648 C 1086 624 1078 598 1073 572 C 1069 546 1067 520 1070 494 C 1072 468 1084 429 1087 416;M 1320 836 C 1307 830 1267 814 1242 799 C 1217 783 1189 763 1170 743 C 1151 723 1137 700 1127 677 C 1116 653 1110 628 1106 604 C 1103 579 1104 554 1108 529 C 1112 505 1127 470 1131 458" /></path>
+        <path class="fx-wave-froth" d="M 741 589 Q 764 566 788 544 Q 811 521 835 499 Q 859 478 884 457 Q 909 436 934 416 Q 960 396 987 379 Q 1015 361 1043 346 Q 1072 331 1102 319 Q 1133 308 1165 301 Q 1197 295 1229 292 Q 1261 290 1294 292 Q 1326 294 1358 302 Q 1389 311 1417 328 Q 1445 346 1458 377 Q 1472 407 1470 440 Q 1447 405 1415 397 Q 1368 405 1376 392 Q 1342 420 1332 393 Q 1305 433 1287 388 Q 1263 426 1236 388 Q 1215 437 1184 395 Q 1170 434 1136 409 Q 1134 466 1088 431 Q 1083 476 1040 459 Q 1044 515 992 492 Q 988 534 933 516 Q 928 555 865 532 Q 849 561 797 554 Q 766 568 741 589 Z"><animate attributeName="d" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="M 741 589 Q 764 566 788 544 Q 811 521 835 499 Q 859 478 884 457 Q 909 436 934 416 Q 960 396 987 379 Q 1015 361 1043 346 Q 1072 331 1102 319 Q 1133 308 1165 301 Q 1197 295 1229 292 Q 1261 290 1294 292 Q 1326 294 1358 302 Q 1389 311 1417 328 Q 1445 346 1458 377 Q 1472 407 1470 440 Q 1447 405 1415 397 Q 1368 405 1376 392 Q 1342 420 1332 393 Q 1305 433 1287 388 Q 1263 426 1236 388 Q 1215 437 1184 395 Q 1170 434 1136 409 Q 1134 466 1088 431 Q 1083 476 1040 459 Q 1044 515 992 492 Q 988 534 933 516 Q 928 555 865 532 Q 849 561 797 554 Q 766 568 741 589 Z;M 721 476 Q 747 446 774 416 Q 801 386 829 357 Q 857 328 887 301 Q 917 274 950 250 Q 982 226 1018 208 Q 1054 189 1093 178 Q 1132 168 1172 164 Q 1213 161 1253 166 Q 1293 171 1331 184 Q 1369 198 1403 220 Q 1437 243 1462 275 Q 1487 307 1503 344 Q 1519 382 1519 422 Q 1518 463 1500 500 Q 1496 452 1471 422 Q 1425 399 1432 373 Q 1385 367 1388 334 Q 1342 348 1349 300 Q 1309 320 1299 275 Q 1261 310 1241 261 Q 1211 293 1180 260 Q 1159 314 1119 271 Q 1104 314 1062 293 Q 1059 349 1005 327 Q 997 371 939 358 Q 930 402 861 388 Q 842 423 785 425 Q 750 448 721 476 Z;M 731 538 Q 762 505 794 473 Q 826 442 860 412 Q 894 383 930 356 Q 966 330 1006 308 Q 1045 286 1088 271 Q 1130 256 1175 249 Q 1219 243 1264 246 Q 1309 248 1352 262 Q 1396 275 1434 299 Q 1472 324 1501 358 Q 1530 393 1546 435 Q 1562 478 1567 523 Q 1572 568 1567 612 Q 1563 657 1548 700 Q 1541 650 1519 608 Q 1477 567 1491 531 Q 1445 503 1458 469 Q 1409 465 1427 420 Q 1382 427 1382 380 Q 1336 406 1324 353 Q 1286 379 1258 341 Q 1226 391 1188 344 Q 1164 386 1120 362 Q 1105 419 1052 392 Q 1035 436 975 419 Q 959 463 889 446 Q 864 482 804 483 Q 764 507 731 538 Z" /></path>
+        <path class="fx-wave-foam" d="M 840 495 Q 860 476 881 459 Q 895 431 924 424 Q 931 386 969 391 Q 984 364 1015 362 Q 1024 319 1064 336 Q 1082 307 1115 315 Q 1132 273 1168 300 Q 1193 280 1223 293 Q 1249 260 1278 291 Q 1307 272 1332 297 Q 1367 274 1385 312 Q 1418 310 1432 340 Q 1468 350 1462 386 Q 1477 411 1470 440 Q 1452 411 1427 398 Q 1382 401 1392 383 Q 1361 412 1358 379 Q 1327 420 1319 369 Q 1294 409 1276 365 Q 1255 416 1229 367 Q 1210 408 1182 373 Q 1176 433 1139 385 Q 1133 431 1096 402 Q 1100 461 1053 425 Q 1050 467 1002 440 Q 1002 483 945 451 Q 931 476 888 467 Q 862 478 840 495 Z"><animate attributeName="d" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="M 840 495 Q 860 476 881 459 Q 895 431 924 424 Q 931 386 969 391 Q 984 364 1015 362 Q 1024 319 1064 336 Q 1082 307 1115 315 Q 1132 273 1168 300 Q 1193 280 1223 293 Q 1249 260 1278 291 Q 1307 272 1332 297 Q 1367 274 1385 312 Q 1418 310 1432 340 Q 1468 350 1462 386 Q 1477 411 1470 440 Q 1452 411 1427 398 Q 1382 401 1392 383 Q 1361 412 1358 379 Q 1327 420 1319 369 Q 1294 409 1276 365 Q 1255 416 1229 367 Q 1210 408 1182 373 Q 1176 433 1139 385 Q 1133 431 1096 402 Q 1100 461 1053 425 Q 1050 467 1002 440 Q 1002 483 945 451 Q 931 476 888 467 Q 862 478 840 495 Z;M 814 372 Q 839 347 864 322 Q 882 289 917 275 Q 929 232 974 233 Q 997 202 1036 199 Q 1057 155 1102 176 Q 1134 150 1172 164 Q 1207 127 1242 165 Q 1281 152 1312 178 Q 1357 160 1377 204 Q 1420 205 1434 245 Q 1482 251 1480 299 Q 1512 323 1510 363 Q 1538 394 1519 432 Q 1522 470 1500 500 Q 1499 459 1482 430 Q 1440 406 1454 380 Q 1407 374 1417 337 Q 1366 348 1385 300 Q 1340 319 1342 270 Q 1298 305 1291 249 Q 1256 280 1235 238 Q 1207 294 1178 238 Q 1156 282 1120 248 Q 1111 306 1066 266 Q 1057 309 1006 283 Q 1001 328 939 302 Q 920 331 871 330 Q 841 348 814 372 Z;M 828 440 Q 858 413 889 388 Q 913 353 953 340 Q 973 296 1022 300 Q 1052 269 1096 269 Q 1126 225 1173 249 Q 1212 226 1253 245 Q 1298 213 1332 256 Q 1377 251 1407 284 Q 1460 277 1473 329 Q 1518 343 1524 390 Q 1571 414 1555 464 Q 1580 500 1568 542 Q 1589 583 1566 622 Q 1567 663 1548 700 Q 1543 656 1529 618 Q 1490 579 1510 546 Q 1465 518 1485 483 Q 1431 470 1461 429 Q 1412 432 1423 384 Q 1372 407 1373 350 Q 1332 373 1314 328 Q 1275 378 1250 319 Q 1220 360 1184 323 Q 1165 380 1119 338 Q 1101 381 1049 353 Q 1035 398 972 369 Q 947 399 896 396 Q 860 415 828 440 Z" /></path>
+        <g>
+          <animateTransform attributeName="transform" type="translate" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="-39 94;0 0;56 94" />
+          <circle class="fx-wave-foam fx-wave-spray" cx="1446" cy="236" r="10" style="--dx: 50px; --dy: -108px; animation-delay: 0.25s" />
+          <circle class="fx-wave-foam fx-wave-spray" cx="1384" cy="192" r="13" style="--dx: 34px; --dy: -100px; animation-delay: 0.7s" />
+          <circle class="fx-wave-foam fx-wave-spray" cx="1300" cy="166" r="9" style="--dx: 20px; --dy: -88px; animation-delay: 0.1s" />
+          <circle class="fx-wave-mist fx-wave-spray" cx="1210" cy="172" r="10" style="--dx: 8px; --dy: -76px; animation-delay: 0.55s" />
+          <circle class="fx-wave-mist fx-wave-spray" cx="1420" cy="214" r="8" style="--dx: 62px; --dy: -130px; animation-delay: 0.4s" />
+        </g>
+        <g>
+          <animateTransform attributeName="transform" type="translate" dur="2s" fill="freeze" calcMode="spline" keyTimes="0;0.45;1" keySplines="0.35 0 0.45 1;0.55 0 0.75 0.7" values="-30 -60;0 0;48 200" />
+          <circle class="fx-wave-foam fx-wave-spray" cx="1500" cy="480" r="20" style="--dx: 76px; --dy: -30px; animation-delay: 0s" />
+          <circle class="fx-wave-foam fx-wave-spray" cx="1514" cy="410" r="14" style="--dx: 104px; --dy: -72px; animation-delay: 0.35s" />
+          <circle class="fx-wave-foam fx-wave-spray" cx="1480" cy="530" r="12" style="--dx: 58px; --dy: -6px; animation-delay: 0.6s" />
+          <circle class="fx-wave-foam fx-wave-spray" cx="1522" cy="350" r="11" style="--dx: 92px; --dy: -100px; animation-delay: 0.15s" />
+          <circle class="fx-wave-foam fx-wave-spray" cx="1494" cy="296" r="15" style="--dx: 66px; --dy: -116px; animation-delay: 0.5s" />
+          <circle class="fx-wave-foam fx-wave-spray" cx="1508" cy="452" r="9" style="--dx: 134px; --dy: -56px; animation-delay: 0.45s" />
+          <circle class="fx-wave-mist fx-wave-spray" cx="1526" cy="446" r="8" style="--dx: 128px; --dy: -52px; animation-delay: 0.8s" />
+          <circle class="fx-wave-mist fx-wave-spray" cx="1472" cy="560" r="17" style="--dx: 70px; --dy: 8px; animation-delay: 0.3s" />
+          <circle class="fx-wave-mist fx-wave-spray" cx="1508" cy="374" r="7" style="--dx: 140px; --dy: -92px; animation-delay: 0.65s" />
+        </g>
+      </svg>
+    `;
+    trackCssFx(node, 4500);
+  }
+
   function rain(emoji, count = 36) {
     for (let i = 0; i < count; i++) {
       const node = document.createElement("span");
@@ -2242,15 +2461,7 @@ import { blobatarUri } from "blobatar/uri";
     el.popoverAvatar.style.setProperty("--c1", c1);
     el.popoverAvatar.style.setProperty("--c2", c2);
 
-    const popoverAvatarImg = $(".avatar-img", el.popoverAvatar);
-    const popoverAvatarSrc = avatarFor(popoverId);
-    if (popoverAvatarSrc) {
-      if (popoverAvatarImg.getAttribute("src") !== popoverAvatarSrc) {
-        popoverAvatarImg.setAttribute("src", popoverAvatarSrc);
-      }
-    } else {
-      popoverAvatarImg.removeAttribute("src");
-    }
+    setAvatar(el.popoverAvatar, popoverId);
 
     el.popoverName.textContent = player.name;
     el.popoverName.title = player.name;
@@ -2278,13 +2489,14 @@ import { blobatarUri } from "blobatar/uri";
 
     if (!isMe) {
       for (const emoji of REACTIONS) {
+        const label = REACTION_LABELS[emoji] || "reaction";
         const button = document.createElement("button");
         button.type = "button";
         button.className = "reaction";
         button.dataset.emoji = emoji;
         button.textContent = emoji;
-        button.title = `Throw ${emoji}`;
-        button.setAttribute("aria-label", `Throw ${emoji} at ${player.name}`);
+        button.title = `Throw ${label} ${emoji}`;
+        button.setAttribute("aria-label", `Throw ${label} ${emoji} at ${player.name}`);
         button.disabled = !canAct();
         el.nudgeReactions.appendChild(button);
       }
@@ -2343,8 +2555,8 @@ import { blobatarUri } from "blobatar/uri";
     closePopover();
     previousPopoverFocus = seat || document.activeElement;
     popoverId = id;
-    updatePopover();
     el.playerPopover.hidden = false;
+    updatePopover();
     positionPopover();
     el.popoverClose.focus({ preventScroll: true });
   }
@@ -2354,6 +2566,7 @@ import { blobatarUri } from "blobatar/uri";
 
     const restoreFocus = el.playerPopover.contains(document.activeElement);
     popoverId = null;
+    clearAvatar(el.popoverAvatar);
     el.playerPopover.hidden = true;
     el.playerPopover.classList.remove("is-sheet");
     el.playerPopover.style.left = "";

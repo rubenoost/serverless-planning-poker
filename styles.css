@@ -610,13 +610,14 @@ input:focus-visible {
     0 5px 12px -7px rgba(0, 0, 0, 0.45);
 }
 
-.avatar-img {
+.avatar-svg {
+  --mo-track-travel: 4px;
   display: block;
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  object-fit: cover;
   background: var(--paper);
+  overflow: visible;
 }
 
 .seat .avatar {
@@ -2298,6 +2299,99 @@ input:focus-visible {
   animation: fx-steam 1.35s ease-out var(--delay, 0s) both;
 }
 
+/* Earthquake: the containers shake together so fixed children keep their place. */
+body.is-quaking .topbar,
+body.is-quaking .page > .shell,
+body.is-quaking .page > .rail,
+body.is-quaking .page > .react-dock {
+  animation: fx-quake-shake 1.1s linear both;
+}
+
+.fx-quake {
+  font-size: 46px;
+  animation: fx-quake-emoji 1.15s ease both;
+}
+
+.fx-debris {
+  border-radius: 40% 60% 50% 45%;
+  box-shadow: inset 0 1px 0 rgba(255, 253, 247, 0.35);
+  animation: fx-quake-debris var(--dur, 1.5s) cubic-bezier(0.3, 0.55, 0.55, 1) var(--delay, 0s) both;
+  will-change: transform, opacity;
+}
+
+.fx-dust-puff {
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(184, 164, 128, 0.55) 0%, rgba(184, 164, 128, 0) 68%);
+  animation: fx-quake-dust var(--dur, 1.5s) ease-out var(--delay, 0s) both;
+  will-change: transform, opacity;
+}
+
+/* Giant wave rolling across the viewport, cresting and breaking as it goes. */
+.fx-wave {
+  left: 0;
+  bottom: -2vh;
+  height: min(84vh, 105vw);
+  aspect-ratio: 16 / 9;
+  animation: fx-wave-sweep 3s cubic-bezier(0.3, 0.55, 0.75, 0.45) both;
+  will-change: transform;
+}
+
+.fx-wave-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  transform-origin: 70% 100%;
+  animation: fx-wave-surge 3s ease-in-out both;
+}
+
+.fx-wave-swell {
+  animation: fx-wave-drift 1.4s ease-in-out infinite alternate;
+}
+
+.fx-wave-shade {
+  fill: #06323f;
+  opacity: 0.5;
+}
+
+.fx-wave-foam {
+  fill: #fffdf7;
+  /* Keeps the foam readable where it crosses the cream page. */
+  stroke: #79cdc3;
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+.fx-wave-froth {
+  fill: #bdeee3;
+  animation: fx-wave-froth 0.45s ease-in-out infinite alternate;
+}
+
+.fx-wave-mist {
+  fill: #c9f1e8;
+}
+
+.fx-wave-streak {
+  fill: none;
+  stroke: #a5e6da;
+  stroke-width: var(--w, 8);
+  stroke-linecap: round;
+  stroke-dasharray: 42 58;
+  opacity: 0.5;
+  animation: fx-wave-flow 1.5s linear infinite;
+}
+
+.fx-wave-streak-up {
+  stroke-dasharray: 56 44;
+  animation-duration: 1.1s;
+}
+
+.fx-wave-spray {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fx-wave-spray 0.9s ease-out infinite;
+}
+
 /* -------------------------------------------------------------- connecting */
 
 .connecting {
@@ -2910,6 +3004,191 @@ input:focus-visible {
   }
 }
 
+@keyframes fx-quake-shake {
+  0%,
+  100% {
+    translate: 0 0;
+    rotate: 0deg;
+  }
+  5% {
+    translate: -11px 6px;
+    rotate: -0.6deg;
+  }
+  10% {
+    translate: 10px -7px;
+    rotate: 0.55deg;
+  }
+  16% {
+    translate: -8px -5px;
+    rotate: -0.45deg;
+  }
+  22% {
+    translate: 7px 6px;
+    rotate: 0.38deg;
+  }
+  29% {
+    translate: -6px 4px;
+    rotate: -0.3deg;
+  }
+  36% {
+    translate: 5px -4px;
+    rotate: 0.26deg;
+  }
+  44% {
+    translate: -4px 3px;
+    rotate: -0.2deg;
+  }
+  52% {
+    translate: 3px 3px;
+    rotate: 0.16deg;
+  }
+  61% {
+    translate: -2px -2px;
+    rotate: -0.12deg;
+  }
+  72% {
+    translate: 1.5px 1.5px;
+    rotate: 0.08deg;
+  }
+  84% {
+    translate: -1px 1px;
+    rotate: -0.04deg;
+  }
+  93% {
+    translate: 0.5px -0.5px;
+    rotate: 0deg;
+  }
+}
+
+@keyframes fx-quake-emoji {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -30%) scale(0.3) rotate(-15deg);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-62%, -100%) scale(1.2) rotate(12deg);
+  }
+  20% {
+    transform: translate(-38%, -106%) scale(1.16) rotate(-12deg);
+  }
+  28% {
+    transform: translate(-60%, -98%) scale(1.16) rotate(10deg);
+  }
+  36% {
+    transform: translate(-40%, -104%) scale(1.14) rotate(-10deg);
+  }
+  44% {
+    transform: translate(-58%, -100%) scale(1.14) rotate(8deg);
+  }
+  52% {
+    transform: translate(-42%, -102%) scale(1.12) rotate(-7deg);
+  }
+  60% {
+    transform: translate(-55%, -100%) scale(1.12) rotate(5deg);
+  }
+  68% {
+    transform: translate(-45%, -100%) scale(1.1) rotate(-4deg);
+  }
+  78% {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1.05) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -140%) scale(0.95) rotate(0deg);
+  }
+}
+
+@keyframes fx-quake-debris {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  8%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + 116vh)) rotate(var(--rot, 360deg));
+  }
+}
+
+@keyframes fx-quake-dust {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  22% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx, 0px)), -50%) translateY(-90px) scale(2.3);
+  }
+}
+
+@keyframes fx-wave-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100vw);
+  }
+}
+
+@keyframes fx-wave-surge {
+  0% {
+    transform: translateY(6%) rotate(-3deg);
+  }
+  45% {
+    transform: translateY(0) rotate(0deg);
+  }
+  100% {
+    transform: translateY(4%) rotate(2.5deg);
+  }
+}
+
+@keyframes fx-wave-drift {
+  from {
+    transform: translate(-14px, 8px);
+  }
+  to {
+    transform: translate(22px, -12px);
+  }
+}
+
+@keyframes fx-wave-froth {
+  to {
+    transform: translate(-7px, 9px);
+  }
+}
+
+@keyframes fx-wave-flow {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+@keyframes fx-wave-spray {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.4);
+  }
+  20% {
+    opacity: 1;
+  }
+  60% {
+    transform: translate(calc(var(--dx, 40px) * 0.7), var(--dy, -40px)) scale(1);
+    animation-timing-function: ease-in;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx, 40px), calc(var(--dy, -40px) * 0.35)) scale(0.8);
+  }
+}
+
 @keyframes connecting-failsafe {
   to {
     opacity: 0;
@@ -3218,7 +3497,7 @@ input:focus-visible {
     font-size: 20px;
   }
 
-  /* All eight fit across a phone without scrolling. */
+  /* All ten fit across a phone without scrolling. */
   .react-dock .reaction {
     flex: 1 1 0;
     width: auto;
