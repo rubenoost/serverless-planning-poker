@@ -1580,10 +1580,7 @@ import "blobatar/gaze.css";
         toast("Signaling relays are unreachable. Retrying…", 5000);
         break;
       case "peer-connect-failed":
-        toast(
-          "A peer couldn't open a direct connection. A strict firewall may be blocking WebRTC.",
-          5000,
-        );
+        toast("A peer couldn't connect. A strict firewall may be blocking WebRTC.", 5000);
         break;
       case "decrypt-failed":
         toast("This invite key doesn't match the room. Ask for a fresh link.", 6000);
@@ -1639,6 +1636,25 @@ import "blobatar/gaze.css";
     fxAction.onMessage(receiveNetworkFx);
   }
 
+  async function getRtcConfig() {
+    if (location.protocol === "file:" || import.meta.env.DEV) return;
+
+    try {
+      const response = await fetch("/api/turn", {
+        method: "POST",
+        credentials: "omit",
+        redirect: "error",
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!response.ok) return;
+
+      const { iceServers } = await response.json();
+      if (Array.isArray(iceServers) && iceServers.length) return { iceServers };
+    } catch {
+      // Static hosts and unavailable Workers can still use Trystero's default STUN servers.
+    }
+  }
+
   async function connect() {
     if (!myName || joining) return isLive;
     if (room) return isLive;
@@ -1647,13 +1663,17 @@ import "blobatar/gaze.css";
     setConnection("connecting");
 
     try {
-      const trysteroRoomId = await deriveRoomId(roomToken);
+      const [trysteroRoomId, rtcConfig] = await Promise.all([
+        deriveRoomId(roomToken),
+        getRtcConfig(),
+      ]);
 
       room = joinRoom(
         {
           appId: APP_ID,
           password: roomToken,
           maxUsers: 40,
+          rtcConfig,
         },
         trysteroRoomId,
       );
